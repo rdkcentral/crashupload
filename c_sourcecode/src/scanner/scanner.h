@@ -37,11 +37,12 @@ int scanner_find_dumps(const char *path, dump_file_t **dumps, int *count, const 
 /**
  * @brief Sanitise and rename a single dump file entry in-place.
  * @param fullpath  Path to the dump file; may be updated on rename.
+ * @param fullpath_cap  Capacity of @p fullpath in bytes, including the terminator.
  * @param dump_type  String dump-type label ("coredump" or "minidump").
  * @param config  Application config.
  * @return 0 on success.
  */
-int process_file_entry(char *fullpath, char *dump_type, const config_t *config);
+int process_file_entry(char *fullpath, size_t fullpath_cap, char *dump_type, const config_t *config);
 
 /**
  * @brief Extract the process name component from a dump file path.
@@ -49,4 +50,10 @@ int process_file_entry(char *fullpath, char *dump_type, const config_t *config);
  * @return Pointer into @p filepath at the process-name substring, or NULL.
  */
 char *extract_pname(const char *filepath);
+
+/* MAX_DUMPS is 5. One mapper line is at most 511 bytes, about 256 names. */
+#define CRASHED_LOG_PATH_CAP (5 * 256)
+extern char *crashed_log_paths[CRASHED_LOG_PATH_CAP];
+extern int crashed_log_path_count;
+void crashed_log_paths_clear(void);
 #endif

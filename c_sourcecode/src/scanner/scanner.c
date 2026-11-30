@@ -49,22 +49,35 @@ static int dump_count = 0;
 /* Container delimiter in filenames */
 static const char containerDelimiter[] = "<#=#>";
 
-/* Write a single line to LOG_FILES_PATH (append). Return 0 on success */
+char *crashed_log_paths[CRASHED_LOG_PATH_CAP];
+int crashed_log_path_count;
+
+void crashed_log_paths_clear(void)
+{
+    int i;
+
+    for (i = 0; i < crashed_log_path_count; i++)
+    {
+        free(crashed_log_paths[i]);
+        crashed_log_paths[i] = NULL;
+    }
+    crashed_log_path_count = 0;
+}
+
+/* Store one crashed-log path. Return 0 on success. */
 STATIC_TESTABLE int append_logfile_entry(const char *entry)
 {
+    char *copy;
+
     if (!entry)
         return -1;
-    FILE *f = fopen(LOG_FILES_PATH, "a");
-    if (!f)
+    if (crashed_log_path_count >= CRASHED_LOG_PATH_CAP)
         return -1;
-    /* write with newline */
-    if (fprintf(f, "%s\n", entry) < 0)
-    {
-        fclose(f);
+    copy = strdup(entry);
+    if (!copy)
         return -1;
-    }
-    if (fclose(f) != 0)
-        return -1;
+    crashed_log_paths[crashed_log_path_count] = copy;
+    crashed_log_path_count++;
     return 0;
 }
 
@@ -605,8 +618,8 @@ int processCrashTelemetryInfo(const char *rawfile, const char *log_path, bool t2
             snprintf(Appname, sizeof(Appname),  "%s", us + 1);
 
             size_t pnamelen = (size_t)(us - containerName);
-            if (pnamelen >= sizeof(ProcessName))
-                pnamelen = sizeof(ProcessName) - 1;
+            if (pnamelen >= sizeof(containerName))
+                pnamelen = sizeof(containerName) - 1;
             memcpy(ProcessName, containerName, pnamelen);
             ProcessName[pnamelen] = '\0';
         }
@@ -661,11 +674,11 @@ call_get_crashed:
  *
  *   Returns 0 on success, non-zero on error.
  */
-int process_file_entry(char *fullpath, char *dump_type, const config_t *config)
+int process_file_entry(char *fullpath, size_t fullpath_cap, char *dump_type, const config_t *config)
 {
     int sanitize_ret = -1;
     char sanitized[256] = {0};
-    if (!fullpath || !dump_type || !config)
+    if (!fullpath || fullpath_cap == 0 || !dump_type || !config)
     {
         CRASHUPLOAD_INFO("process_file_entry():Invalid Parameter\n");
         return -1;
@@ -683,7 +696,8 @@ int process_file_entry(char *fullpath, char *dump_type, const config_t *config)
     char basename[PATH_MAX_LEN];
     char fullcopy[PATH_MAX_LEN];
 
-    if (strlen(fullpath) >= PATH_MAX_LEN)
+    size_t fullpath_len = strnlen(fullpath, fullpath_cap);
+    if (fullpath_len >= fullpath_cap || fullpath_len >= PATH_MAX_LEN)
     {
         CRASHUPLOAD_INFO("process_file_entry(): File name is cross max length:%d\n", PATH_MAX_LEN);
         return -1;
@@ -734,6 +748,11 @@ int process_file_entry(char *fullpath, char *dump_type, const config_t *config)
             CRASHUPLOAD_INFO("Path too long after sanitization; skipping rename\n");
             return -1;
         }
+        if (strlen(newfull) >= fullpath_cap)
+        {
+            CRASHUPLOAD_INFO("Renamed path does not fit in caller buffer; skipping rename\n");
+            return -1;
+        }
         /* Use rename() for atomic move; if target exists, choose to overwrite */
         if (rename(fullpath, newfull) != 0)
         {
@@ -749,7 +768,7 @@ int process_file_entry(char *fullpath, char *dump_type, const config_t *config)
                 else
                 {
                     CRASHUPLOAD_INFO("Renamed After retry %s -> %s\n", fullpath, newfull);
-                    strcpy(fullpath, newfull);
+                    snprintf(fullpath, fullpath_cap, "%s", newfull);
                     CRASHUPLOAD_INFO("After rename fullpath buffer updated=%s=\n", fullpath);
                 }
             }
@@ -762,7 +781,7 @@ int process_file_entry(char *fullpath, char *dump_type, const config_t *config)
         else
         {
             CRASHUPLOAD_INFO("Renamed %s -> %s\n", fullpath, newfull);
-            strcpy(fullpath, newfull);
+            snprintf(fullpath, fullpath_cap, "%s", newfull);
             CRASHUPLOAD_INFO("After rename fullpath buffer updated=%s=\n", fullpath);
         }
         /* set fullpath to newfull for subsequent processing */

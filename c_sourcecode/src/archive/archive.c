@@ -24,6 +24,7 @@
 #include <errno.h>
 #include <limits.h>
 #include "archive_crash.h"
+#include "../scanner/scanner.h"
 #include <fcntl.h>
 #include "file_utils.h"
 #include "telemetryinterface.h"
@@ -93,12 +94,18 @@ static int archive_add_file(struct archive *a, const char *path)
     if (!a || !path)
         return ret_result;
 
-    if (stat(path, &st) != 0)
+    /* Open first, then describe that same descriptor. stat()+open() can
+     * observe two different files if the path is replaced in between. */
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
         return ret_result;
+
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode))
+        goto error;
 
     entry = archive_entry_new();
     if (!entry)
-        return ret_result;
+        goto error;
 
     CRASHUPLOAD_INFO("archive_add_file: path=%s size=%ld mtime=%ld\n", path, (long)st.st_size, (long)st.st_mtime);
 
@@ -114,10 +121,6 @@ static int archive_add_file(struct archive *a, const char *path)
     if (archive_write_header(a, entry) != ARCHIVE_OK)
         goto error;
 
-    fd = open(path, O_RDONLY);
-    if (fd < 0)
-        goto error;
-
     while ((r = read(fd, buf, sizeof(buf))) > 0)
     {
         if (archive_write_data(a, buf, (size_t)r) < 0)
@@ -129,7 +132,8 @@ static int archive_add_file(struct archive *a, const char *path)
 error:
     if (fd >= 0)
         close(fd);
-    archive_entry_free(entry);
+    if (entry != NULL)
+        archive_entry_free(entry);
     return ret_result;
 }
 
@@ -246,8 +250,6 @@ int archive_create_smart(const dump_file_t *dump, const config_t *config,
     int tar_status = -1;
     char process_name_log[256] = {0};
     int cnt_process_log_file = 0;
-    FILE *fp = NULL;
-    char buf[80] = {0};
 
     if (!dump || !config || !platform || !archive || !new_dump_name)
     {
@@ -262,7 +264,7 @@ int archive_create_smart(const dump_file_t *dump, const config_t *config,
     while ((tmp = strstr(new_dump_name, pattern)) != NULL)
     {
         *tmp = '_';
-        strcpy(tmp + 1, tmp + pattern_len);
+        memmove(tmp + 1, tmp + pattern_len, strlen(tmp + pattern_len) + 1);
     }
     CRASHUPLOAD_INFO("archive_create_smart() After process dump name=%s\n", new_dump_name);
 
@@ -352,35 +354,27 @@ int archive_create_smart(const dump_file_t *dump, const config_t *config,
                 CRASHUPLOAD_INFO("crash url file=%s\n", arch_files_list[no_of_files]);
                 no_of_files++;
             }
-            fp = fopen(LOG_FILES_PATH, "r");
-            if (fp != NULL)
+            for (i = 0; i < crashed_log_path_count; i++)
             {
-                while (fgets(buf, sizeof(buf), fp))
+                if (cnt_process_log_file == 3)
                 {
-                    if (cnt_process_log_file == 3)
-                    {
-                        CRASHUPLOAD_INFO("Reached Max number of process log file\n"); // TODO: This is logic not present in script. Need review
-                        break;
-                    }
-                    // TODO: More optimization required. Instead copy last 5000 line copy we can do byte copy.
-                    if (!add_crashed_process_log_file(config, platform, buf, process_name_log, sizeof(process_name_log)))
-                    {
-                        snprintf(arch_files_list[no_of_files], 256, "%s", process_name_log);
-                        CRASHUPLOAD_INFO("process log file=%s\n", arch_files_list[no_of_files]);
-                        no_of_files++;
-                        cnt_process_log_file++;
-                    }
-                    else
-                    {
-                        CRASHUPLOAD_ERROR("Error to add add_crashed_process_log_file():%s\n", buf);
-                    }
+                    CRASHUPLOAD_INFO("Reached Max number of process log file\n"); // TODO: This is logic not present in script. Need review
+                    break;
                 }
-                unlink(LOG_FILES_PATH);
+                // TODO: More optimization required. Instead copy last 5000 line copy we can do byte copy.
+                if (!add_crashed_process_log_file(config, platform, crashed_log_paths[i], process_name_log, sizeof(process_name_log)))
+                {
+                    snprintf(arch_files_list[no_of_files], 256, "%s", process_name_log);
+                    CRASHUPLOAD_INFO("process log file=%s\n", arch_files_list[no_of_files]);
+                    no_of_files++;
+                    cnt_process_log_file++;
+                }
+                else
+                {
+                    CRASHUPLOAD_ERROR("Error to add add_crashed_process_log_file():%s\n", crashed_log_paths[i]);
+                }
             }
-            else
-            {
-                CRASHUPLOAD_ERROR("Error in opening file:%s\n", LOG_FILES_PATH);
-            }
+            crashed_log_paths_clear();
             /*if (!add_crashed_process_log_file(config, platform, process_log, sizeof(process_log))) {
             } else {
             }

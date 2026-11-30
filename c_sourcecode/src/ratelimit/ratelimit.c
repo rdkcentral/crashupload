@@ -72,9 +72,22 @@ int set_time(const char *deny_file, int type)
         mode = (strncmp(deny_file, DENY_UPLOADS_FILE, strlen(DENY_UPLOADS_FILE)) == 0) ? "w" : "a";
     }
 
-    fp = fopen(deny_file, mode);
-    if (!fp)
+    int flags = O_WRONLY | O_CREAT | O_NOFOLLOW;
+    int fd;
+    if (mode[0] == 'a')
+        flags |= O_APPEND;
+    else
+        flags |= O_TRUNC;
+
+    fd = open(deny_file, flags, 0644);
+    if (fd < 0)
         return -1;
+    fp = fdopen(fd, mode);
+    if (!fp)
+    {
+        close(fd);
+        return -1;
+    }
 
     if (fprintf(fp, "%ld\n", deny_until) < 0)
     {
@@ -121,7 +134,7 @@ int is_upload_limit_reached(const char *file)
     }
 
     /* Validate numeric content of FIRST line */
-    for (size_t i = 0; first_line_data[i] != '\0' && first_line_data[i] != '\n' && i < sizeof(first_line_data); i++)
+    for (size_t i = 0; i < sizeof(first_line_data) && first_line_data[i] != '\0' && first_line_data[i] != '\n'; i++)
     {
         if (!isdigit((unsigned char)first_line_data[i]))
         {
@@ -171,20 +184,16 @@ int is_upload_limit_reached(const char *file)
 
 int is_recovery_time_reached(const char *deny_file)
 {
-    struct stat st;
     FILE *fp;
     char buf[32];
     char *endptr;
     long deny_until;
     time_t now;
-
-    if (!deny_file)
-        return ALLOW_UPLOAD; /* allow upload */
-
-    /* If deny file does not exist, allow */
-    if (stat(deny_file, &st) != 0)
-        return ALLOW_UPLOAD;
-
+    
+if (!deny_file)
+    return ALLOW_UPLOAD; /* allow upload */
+    
+/* Open directly; let fopen() report the error atomically */
     fp = fopen(deny_file, "r");
     if (!fp)
         return ALLOW_UPLOAD;
@@ -197,7 +206,7 @@ int is_recovery_time_reached(const char *deny_file)
     fclose(fp);
 
     /* Validate numeric content with bounds check */
-    for (size_t i = 0; buf[i] != '\0' && buf[i] != '\n' && i < sizeof(buf); i++)
+    for (size_t i = 0; i < sizeof(buf) && buf[i] != '\0' && buf[i] != '\n'; i++)
     {
         if (!isdigit((unsigned char)buf[i]))
             return ALLOW_UPLOAD;

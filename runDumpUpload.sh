@@ -25,7 +25,7 @@
 #Uploads coredumps to an ftp server if there are any
 
 LOGMAPPER_FILE="/etc/breakpad-logmapper.conf"
-LOG_FILES="/tmp/minidump_log_files.txt"
+CRASHED_LOG_PATHS=""
 if [ -f /lib/rdk/t2Shared_api.sh ]; then
     source /lib/rdk/t2Shared_api.sh
     IS_T2_ENABLED="true"
@@ -95,9 +95,8 @@ if [ "$DEVICE_TYPE" = "extender" ];then
     CORE_PATH=/minidumps
 fi
 
-if [[ ! -f $CORE_LOG ]]; then
-    touch $CORE_LOG
-    chmod a+w $CORE_LOG
+if [ ! -L "$CORE_LOG" ] && [ ! -e "$CORE_LOG" ]; then
+    (set -C; umask 022; : > "$CORE_LOG") || :
 fi
 
 #Check for coredump and minidump files
@@ -337,10 +336,18 @@ deleteAllButTheMostRecentFile()
     num_of_files=$(find "$path" -type f | wc -l)
     if [ "$num_of_files" -gt "$MAX_CORE_FILES" ]; then
         val=$((num_of_files - MAX_CORE_FILES))
-        cd $path && ls -t1 | tail -n $val >> /tmp/dumps_to_delete.txt
-        logMessage "Deleting dump files: $(cat /tmp/dumps_to_delete.txt)"
-        while read line; do rm -rf $line; done < /tmp/dumps_to_delete.txt
-        rm -rf /tmp/dumps_to_delete.txt
+        cd "$path" || return
+        # Oldest names from this directory only. Not read back from a file.
+        dumps_to_delete=$(ls -t1 | tail -n "$val")
+        logMessage "Deleting dump files: $dumps_to_delete"
+        while read line
+        do
+            if [ ! -z "$line" ]; then
+                rm -rf -- "$line"
+            fi
+        done <<EOF
+$(printf '%s\n' "$dumps_to_delete")
+EOF
     fi
 }
 
@@ -742,7 +749,7 @@ get_crashed_log_file()
         logMessage "Appname, Process_Crashed = $appname, $pname"
     fi
     for i in $(echo $log_files | sed -n 1'p' | tr ',' '\n'); do
-        echo "$LOG_PATH/$i" >> $LOG_FILES
+        CRASHED_LOG_PATHS=$(printf '%s\n%s' "$CRASHED_LOG_PATHS" "$LOG_PATH/$i")
     done
 }
 
@@ -829,8 +836,10 @@ add_crashed_log_file()
             logMessage "Adding File: $process_log to minidump tarball"
             files="$files $process_log"
         fi
-    done < $LOG_FILES
-    rm -rf $LOG_FILES
+    done <<EOF
+$(printf '%s\n' "$CRASHED_LOG_PATHS")
+EOF
+    CRASHED_LOG_PATHS=""
 }
 
 copy_log_files_tmp_dir()
