@@ -260,6 +260,12 @@ int upload_file(const char *filepath, const char *url, const char *dump_name, co
     CRASHUPLOAD_INFO("build type=%s=>model=%s\n", build_type, model);
     CRASHUPLOAD_INFO("md5sum=%s\n", md5sum);
 
+    curl_ret = performMetapostDataWithoutCert(url, filepath);
+    if(curl_ret == 0)
+    {
+        CRASHUPLOAD_INFO("Crash dump uploaded successfully without certselector\n");
+	return 0;
+    }
     remainlen = szPostFieldOut - totlen;
     url_encode_data = urlEncodeString(filepath);
     if (url_encode_data != NULL)
