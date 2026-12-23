@@ -101,9 +101,9 @@ fi
 
 #Check for coredump and minidump files
 if [ "$DEVICE_TYPE" = "broadband" ];then
-    if [ ! -e $CORE_PATH/*.dmp ]; then exit 0; fi
+    if [ ! -e $CORE_PATH/*.dmp* ]; then exit 0; fi
 elif [ "$DEVICE_TYPE" = "extender" ];then
-    if [ ! -e $CORE_PATH/*.dmp ]; then exit 0; fi    
+    if [ ! -e $CORE_PATH/*.dmp* ]; then exit 0; fi
 else
     if [ ! -e $MINIDUMPS_PATH/*.dmp* -a ! -e $CORE_PATH/*_core*.* ]; then exit 0; fi
 fi
